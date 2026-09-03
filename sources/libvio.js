@@ -20,10 +20,30 @@ const headers = {
     Referer: `${appConfig.site}/`,
     Origin: appConfig.site,
     'User-Agent': UA,
-    // 2026-08-21：站点 WAF 对浏览器式 Accept 头一律 403「正在验证您的浏览器」挑战页
-    //（当日前 $fetch 平台默认补的正是该头，现已改 */*）。此处显式声明作双保险（列表/详情/播放/搜索页均实测）。
+    // 保持中性 Accept；无有效 __cdn_verified 时的 PoW 挑战由 fetchWithChallenge 统一恢复。
     Accept: '*/*',
 };
+const CHALLENGE_ERROR = 'LIBVIO browser verification failed';
+
+function isChallengeResponse(response) {
+    const data = response && typeof response.data === 'string' ? response.data : '';
+    return data.includes('__cdn_pow') ||
+        data.includes('browser verification required') ||
+        data.includes('正在验证您的浏览器');
+}
+
+async function fetchWithChallenge(method, url, body, options) {
+    const send = () => method === 'POST'
+        ? $fetch.post(url, body, options)
+        : $fetch.get(url, options);
+    let response = await send();
+    if (isChallengeResponse(response)) {
+        await $utils.openSafari(`${appConfig.site}/`, UA);
+        response = await send();
+    }
+    if (isChallengeResponse(response)) throw new Error(CHALLENGE_ERROR);
+    return response;
+}
 
 // 播放源(from) -> /vid/* 解析器路由。
 // 与站点自身 /static/player/{from}.js 的 iframe src 完全一致（2026-08 实测）。
@@ -58,7 +78,7 @@ async function getCards(ext) {
 
     url = appConfig.site + url.replace('1.html', `${page}.html`);
 
-    const { data } = await $fetch.get(url, {
+    const { data } = await fetchWithChallenge('GET', url, null, {
         headers,
     });
 
@@ -89,7 +109,7 @@ async function getCards(ext) {
 async function getTracks(ext) {
     const { url } = argsify(ext);
     let groups = [];
-    const { data } = await $fetch.get(url, { headers });
+    const { data } = await fetchWithChallenge('GET', url, null, { headers });
     const $ = cheerio.load(data);
     const metadata = { genres: [], episodeCount: 0 };
     $('.vod-info .vod-meta').first().find('.meta-item').each((_, item) => {
@@ -146,15 +166,6 @@ async function getTracks(ext) {
         });
     });
 
-    // 优先国内线路（免梯子）：HD5(移动云)/BD·BD3·BD4(天翼云·阿里云) 排前，BD5(Cloudflare) 靠后
-    function lineRank(title) {
-        if (/^HD5/.test(title)) return 0;
-        if (/^BD(?!5|2)/.test(title)) return 1;
-        if (/^BD5/.test(title)) return 9;
-        return 5;
-    }
-    groups.sort((a, b) => lineRank(a.title) - lineRank(b.title));
-
     return jsonify({ list: groups, metadata })
 }
 
@@ -168,7 +179,7 @@ async function getPlayinfo(ext) {
 
     if (url) {
         try {
-            const { data } = await $fetch.get(url, { headers });
+            const { data } = await fetchWithChallenge('GET', url, null, { headers });
             // 精确匹配 player_aaaa（避免误匹配页面里的 player_data 等其他 player_* 变量）
             const match = data.match(/<script[^>]*>var player_aaaa=(\{.*?\})<\/script>/);
             if (!match) return jsonify({ urls: [] })
@@ -198,7 +209,7 @@ async function getPlayinfo(ext) {
                 .replace('{nid}', obj.nid);
             const vidHeaders = { Referer: url, 'User-Agent': UA, Accept: '*/*' };
 
-            const { data: vidData } = await $fetch.get(vidUrl, { headers: vidHeaders });
+            const { data: vidData } = await fetchWithChallenge('GET', vidUrl, null, { headers: vidHeaders });
 
             // 解析器页直接输出 var vid = '...'（旧版/其他站点格式）
             const vidDirect = vidData.match(/var\s+vid\s*=\s*['"]([^'"]+)['"]/);
@@ -211,7 +222,9 @@ async function getPlayinfo(ext) {
             if (ydApi) {
                 const apiUrl = appConfig.site + ydApi[1].replace(/\\u0026/g, '&');
                 // 签名 exp 很短（~1 分钟内有效），必须立即请求，不重试
-                const { data: apiData } = await $fetch.get(apiUrl, { headers: { 'User-Agent': UA, Accept: '*/*' } });
+                const { data: apiData } = await fetchWithChallenge('GET', apiUrl, null, {
+                    headers: { 'User-Agent': UA, Accept: '*/*' },
+                });
                 const parsed = argsify(apiData);
                 if (parsed.url) {
                     return jsonify({ urls: [parsed.url], headers: [vidHeaders] })
@@ -229,7 +242,7 @@ async function getPlayinfo(ext) {
                 const MAX_RETRY = 6;
                 for (let attempt = 0; attempt < MAX_RETRY; attempt++) {
                     try {
-                        const { data: parseData } = await $fetch.post(parseUrl, postBody, {
+                        const { data: parseData } = await fetchWithChallenge('POST', parseUrl, postBody, {
                             headers: {
                                 Referer: vidUrl,
                                 Origin: appConfig.site,
@@ -246,6 +259,7 @@ async function getPlayinfo(ext) {
                         }
                         if (parsed.fatal === true || parsed.code === 500) break
                     } catch (e) {
+                        if (e.message === CHALLENGE_ERROR) throw e;
                         console.log(`parse attempt ${attempt + 1} error: ${e.message}`);
                     }
                     // Wait 2s before retry
@@ -264,23 +278,29 @@ async function getPlayinfo(ext) {
                 const MAX_RETRY = 6;
                 for (let attempt = 0; attempt < MAX_RETRY; attempt++) {
                     try {
-                        const { data: parseData } = await $fetch.post(appConfig.site + legacyParseUrl[1], postBody, {
-                            headers: {
-                                Referer: vidUrl,
-                                Origin: appConfig.site,
-                                'User-Agent': UA,
-                                'Content-Type': 'application/json',
-                                'sec-fetch-mode': 'cors',
-                                'sec-fetch-site': 'same-origin',
-                                'sec-fetch-dest': 'empty',
+                        const { data: parseData } = await fetchWithChallenge(
+                            'POST',
+                            appConfig.site + legacyParseUrl[1],
+                            postBody,
+                            {
+                                headers: {
+                                    Referer: vidUrl,
+                                    Origin: appConfig.site,
+                                    'User-Agent': UA,
+                                    'Content-Type': 'application/json',
+                                    'sec-fetch-mode': 'cors',
+                                    'sec-fetch-site': 'same-origin',
+                                    'sec-fetch-dest': 'empty',
+                                },
                             },
-                        });
+                        );
                         const parsed = argsify(parseData);
                         if (parsed.url) {
                             return jsonify({ urls: [parsed.url], headers: [vidHeaders] })
                         }
                         if (parsed.fatal === true || parsed.code === 500) break
                     } catch (e) {
+                        if (e.message === CHALLENGE_ERROR) throw e;
                         console.log(`parse attempt ${attempt + 1} error: ${e.message}`);
                     }
                     // Wait 2s before retry
@@ -307,7 +327,7 @@ async function search(ext) {
     }
 
     const url = appConfig.site + `/search/-------------.html?wd=${text}&submit=`;
-    const { data } = await $fetch.get(url, {
+    const { data } = await fetchWithChallenge('GET', url, null, {
         headers,
     });
 
