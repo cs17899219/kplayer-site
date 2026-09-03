@@ -38,7 +38,9 @@ async function fetchWithChallenge(method, url, body, options) {
         : $fetch.get(url, options);
     let response = await send();
     if (isChallengeResponse(response)) {
-        await $utils.openSafari(`${appConfig.site}/`, UA);
+        await $utils.openSafari(`${appConfig.site}/`, UA, {
+            autoCloseSelector: 'a.stui-vodlist__thumb',
+        });
         response = await send();
     }
     if (isChallengeResponse(response)) throw new Error(CHALLENGE_ERROR);
