@@ -11,6 +11,7 @@ const appConfig = {
   ver: 2,
   title: 'ギリギリ动漫',
   site: SITE,
+  capabilities: { cardMetadata: true },
   tabs: [
     { name: '日番', ext: { typeId: 2 } },
     { name: '美番', ext: { typeId: 3 } },
@@ -48,21 +49,27 @@ function decodeText(value) {
   return cheerio.load('<span>' + String(value || '').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>')('span').text()
 }
 
+function cardMetadata(vod) {
+  const id = String(vod.vod_id)
+  if (!/^\d+$/.test(id)) throw new Error('Invalid GiriGiri video ID')
+  const picture = vod.vod_pic || ''
+  return {
+    vod_id: '/bangumi/' + id + '/',
+    vod_name: decodeText(vod.vod_name),
+    vod_pic: picture.startsWith('upload/') ? 'https://jpg.girigirilove.net/' + picture : picture,
+    vod_remarks: decodeText(vod.vod_remarks),
+    ext: { vodId: id, url: SITE + '/detail/' + id },
+  }
+}
+
 function cardsResult(data) {
   if (!Array.isArray(data.rows)) throw new Error('Invalid GiriGiri list response')
-  return jsonify({ list: data.rows.map(vod => {
-    const id = String(vod.vod_id)
-    if (!/^\d+$/.test(id)) throw new Error('Invalid GiriGiri video ID')
-    const picture = vod.vod_pic || ''
-    return {
-      // Retain the legacy path form; upstream ID/episode migrations cannot be inferred.
-      vod_id: '/bangumi/' + id + '/',
-      vod_name: decodeText(vod.vod_name),
-      vod_pic: picture.startsWith('upload/') ? 'https://jpg.girigirilove.net/' + picture : picture,
-      vod_remarks: decodeText(vod.vod_remarks),
-      ext: { vodId: id, url: SITE + '/detail/' + id },
-    }
-  }) })
+  return jsonify({ list: data.rows.map(cardMetadata) })
+}
+
+async function getCard(ext) {
+  const id = videoId(argsify(ext))
+  return jsonify(cardMetadata(await api('get_detail', { vod_id: id })))
 }
 
 async function getCards(ext) {
@@ -110,6 +117,7 @@ async function getTracks(ext) {
   const detail = await api('get_detail', { vod_id: id })
   const groups = playGroups(detail, id)
   return jsonify({
+    card: cardMetadata(detail),
     list: groups.map(group => ({ title: group.title, tracks: group.tracks.map(({ mediaUrl, ...track }) => track) })),
     metadata: {
       year: Number(detail.vod_year) || undefined,
