@@ -1,231 +1,143 @@
-//老登
 const cheerio = createCheerio()
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+const SITE = 'https://ani.girigirilove.com'
+const API = 'https://m3u8.girigirilove.com/api.php/Vod/'
 const headers = {
-  'Referer': 'https://ani.girigirilove.com/',
-  'Origin': 'https://ani.girigirilove.com',
-  'User-Agent': UA,
-  // 页面类 GET 发浏览器导航式 Accept（模拟 Safari）；API/媒体请求不在此列
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  Referer: SITE + '/',
+  Origin: SITE,
+  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+  Accept: 'application/json',
 }
-
 const appConfig = {
-  ver: 1,
-  title: "ギリギリ动漫",
-  site: "https://ani.girigirilove.com",
-  tabs: [{
-    name: '日番',
-    ext: {
-      url: 'https://ani.girigirilove.com/show/2--------{page}---/'
-    },
-  }, {
-    name: '美番',
-    ext: {
-      url: 'https://ani.girigirilove.com/show/3--------{page}---/'
-    },
-  }, {
-    name: '剧场版',
-    ext: {
-      url: 'https://ani.girigirilove.com/show/21--------{page}---/'
-    },
-  }]
+  ver: 2,
+  title: 'ギリギリ动漫',
+  site: SITE,
+  tabs: [
+    { name: '日番', ext: { typeId: 2 } },
+    { name: '美番', ext: { typeId: 3 } },
+    { name: '剧场版', ext: { typeId: 21 } },
+  ],
 }
 
 async function getConfig() {
-    return jsonify(appConfig)
+  return jsonify(appConfig)
+}
+
+async function api(method, params) {
+  const query = Object.keys(params).map(key => encodeURIComponent(key) + '=' + encodeURIComponent(params[key])).join('&')
+  const response = await $fetch.get(API + method + '?' + query, { headers })
+  if (Number.isInteger(response.statusCode) && response.statusCode >= 400 && response.statusCode <= 599) {
+    const error = new Error('GiriGiri HTTP ' + response.statusCode)
+    error.sourceFailure = { reason: 'http', statusCode: response.statusCode }
+    throw error
+  }
+  const body = typeof response.data === 'string' ? JSON.parse(response.data) : response.data
+  if (!body || ![1, 200].includes(Number(body.code)) || !body.info) {
+    throw new Error('GiriGiri API failed (' + (body && body.code) + ')')
+  }
+  return body.info
+}
+
+function pageOffset(ext) {
+  const page = Number(ext.page || 1)
+  if (!Number.isInteger(page) || page < 1) throw new Error('Invalid GiriGiri page')
+  return (page - 1) * 20
+}
+
+function decodeText(value) {
+  // Escape markup first: decode entities without interpreting API text as HTML.
+  return cheerio.load('<span>' + String(value || '').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>')('span').text()
+}
+
+function cardsResult(data) {
+  if (!Array.isArray(data.rows)) throw new Error('Invalid GiriGiri list response')
+  return jsonify({ list: data.rows.map(vod => {
+    const id = String(vod.vod_id)
+    if (!/^\d+$/.test(id)) throw new Error('Invalid GiriGiri video ID')
+    const picture = vod.vod_pic || ''
+    return {
+      // Retain the legacy path form; upstream ID/episode migrations cannot be inferred.
+      vod_id: '/bangumi/' + id + '/',
+      vod_name: decodeText(vod.vod_name),
+      vod_pic: picture.startsWith('upload/') ? 'https://jpg.girigirilove.net/' + picture : picture,
+      vod_remarks: decodeText(vod.vod_remarks),
+      ext: { vodId: id, url: SITE + '/detail/' + id },
+    }
+  }) })
 }
 
 async function getCards(ext) {
   ext = argsify(ext)
-  let cards = []
-  let url = ext.url
-  let page = ext.page || 1
-  url = url.replace('{page}', page)
-
-  const { data } = await $fetch.get(url, {
-    headers
-  })
-
-  const $ = cheerio.load(data)
-  $('a.public-list-exp').each((_, each) => {
-    cards.push({
-      vod_id: $(each).attr('href'),
-      vod_name: $(each).attr('title'),
-      vod_pic: appConfig.site + $(each).find('img.gen-movie-img').attr('data-src'),
-      vod_remarks: $(each).find('.public-list-prb').text(),
-      ext: {
-        url: appConfig.site + $(each).attr('href'),
-      },
-    })
-  })
-
-  return jsonify({
-      list: cards,
-  });
-}
-
-async function getTracks(ext) {
-  ext = argsify(ext)
-  let groups = []
-  let url = ext.url
-
-  const { data } = await $fetch.get(url, {
-      headers
-  })
-  
-  const $ = cheerio.load(data)
-  const metadata = { genres: [], episodeCount: 0 }
-  $('li').each((_, item) => {
-    const $item = $(item)
-    const label = $item.find('em').first().text().trim()
-    if (label === '年份：') metadata.year = Number($item.text().replace(label, '').trim()) || undefined
-    if (label === '类型：') {
-      $item.find('a').each((_, genre) => metadata.genres.push($(genre).text().trim()))
-    }
-  })
-  let gn = []
-  
-  // 获取所有分类标签名称
-  $('a.swiper-slide').each((_, each) => {
-    // 提取文本并清理
-    let text = $(each).text()
-    // 移除数字和可能的多余空格
-    let cleanText = text.replace(/[0-9]/g, '').replace(/\s+/g, ' ').trim()
-    gn.push(cleanText)
-  })
-
-  // 如果只有一个分类且gn为空，设置默认分类名
-  if (gn.length === 0) {
-    gn = ['默认']
-  }
-
-  // 遍历每个选集列表
-  $('div.anthology-list-box').each((i, each) => {
-    let groupTitle = gn[i] || `选集${i + 1}`
-    let group = {
-      title: groupTitle,
-      tracks: [],
-    }
-    
-    // 获取该分类下的所有视频项
-    $(each).find('a.this-link').each((_, item) => {
-      let trackName = $(item).text().trim()
-      let trackUrl = $(item).attr('href')
-      
-      group.tracks.push({
-        name: trackName,
-        pan: '',
-        ext: {
-          url: appConfig.site + trackUrl
-        }
-      })
-    })
-    
-    groups.push(group)
-  })
-  
-  metadata.episodeCount = Math.max(0, ...groups.map((group) => group.tracks.length))
-  return jsonify({ list: groups, metadata })
-}
-
-async function getPlayinfo(ext) {
-    ext = argsify(ext)
-    let url = ext.url
-    try {
-      const { data } = await $fetch.get(url, { headers })
-      const match = data.match(/player_aaaa=(.+?)<\/script>/)
-      if (!match) return jsonify({ 'urls': [] })
-      const obj = JSON.parse(match[1])
-      const m3u = decodeURIComponent(base64decode(obj.url))
-      $print(`***m3u: ${m3u}`)
-      return jsonify({ 'urls': [m3u] })
-    } catch (e) {
-      $print('playinfo parse error: ' + e.message)
-      return jsonify({ 'urls': [] })
-    }
-}
-
-async function searchFetch(url) {
-  try {
-    const { data } = await $fetch.get(url, { headers })
-    return data || ''
-  } catch (e) {
-    $print('search fetch error: ' + e.message)
-    return ''
-  }
+  const oldTab = String(ext.url || '').match(/\/show\/(\d+)/)
+  const typeId = Number(ext.typeId || (oldTab && oldTab[1]))
+  if (![2, 3, 21].includes(typeId)) throw new Error('Invalid GiriGiri category')
+  return cardsResult(await api('get_list', { type_id: typeId, offset: pageOffset(ext), limit: 20 }))
 }
 
 async function search(ext) {
   ext = argsify(ext)
-  let cards = [];
+  return cardsResult(await api('get_list', { vod_name: ext.text || '', offset: pageOffset(ext), limit: 20 }))
+}
 
-  let text = encodeURIComponent(ext.text)
-  let page = ext.page || 1
+function videoId(ext) {
+  const match = String(ext.url || '').match(/\/(?:bangumi|detail|play|Girigiri)\/(\d+)(?:[\/?#-]|$)/i)
+  const id = String(ext.vodId || (match && match[1]) || '')
+  if (!/^\d+$/.test(id)) throw new Error('Invalid GiriGiri detail URL')
+  return id
+}
 
-  const url = appConfig.site + `/search/${text}----------${page}---/`
-
-  let data = await searchFetch(url)
-  if (/ds-verify-img/.test(data)) {
-    await $utils.openSafari(url, headers['User-Agent'])
-    data = await searchFetch(url)
+function playGroups(detail, id) {
+  if (typeof detail.vod_play_from !== 'string' || typeof detail.vod_play_url !== 'string') {
+    throw new Error('Invalid GiriGiri playback response')
   }
-  if (!data) return jsonify({ list: cards })
+  const names = detail.vod_play_from.split('$$$')
+  return detail.vod_play_url.split('$$$').map((line, sourceIndex) => ({
+    title: (names[sourceIndex] || '线路' + (sourceIndex + 1)).replace(/chs|cht|db/gi, name => ({ chs: '简体', cht: '繁体', db: '杜比音效' })[name.toLowerCase()]),
+    tracks: line.split('#').filter(entry => entry.trim()).map((entry, episodeIndex) => {
+      const separator = entry.indexOf('$')
+      const name = separator < 0 ? String(episodeIndex + 1) : entry.slice(0, separator).trim()
+      const mediaUrl = (separator < 0 ? entry : entry.slice(separator + 1)).trim()
+      return {
+        name, pan: '', mediaUrl,
+        ext: { vodId: id, sourceIndex, episodeIndex, url: SITE + '/play/' + id + '?sourceIndex=' + sourceIndex + '&episodeIndex=' + episodeIndex },
+      }
+    }),
+  }))
+}
 
-  const $ = cheerio.load(data)
-  $('.flex.rel.overflow').each((_, each) => {
-    cards.push({
-      vod_id: $(each).find('a[target="_blank"]').attr('href'),
-      vod_name: $(each).find('h3.slide-info-title').text().trim(),
-      vod_pic: appConfig.site + $(each).find('img.gen-movie-img').attr('data-src'),
-      vod_remarks: $(each).find('.slide-info-remarks.cor5').text().trim(),
-      ext: {
-        url: appConfig.site + $(each).find('a[target="_blank"]').attr('href'),
-      },
-    })
-  })
-
+async function getTracks(ext) {
+  ext = argsify(ext)
+  const id = videoId(ext)
+  const detail = await api('get_detail', { vod_id: id })
+  const groups = playGroups(detail, id)
   return jsonify({
-    list: cards,
+    list: groups.map(group => ({ title: group.title, tracks: group.tracks.map(({ mediaUrl, ...track }) => track) })),
+    metadata: {
+      year: Number(detail.vod_year) || undefined,
+      genres: String(detail.vod_class || '').split(',').map(value => value.trim()).filter(Boolean),
+      episodeCount: Math.max(0, ...groups.map(group => group.tracks.length)),
+    },
   })
 }
 
-function base64decode(str) {
-  var base64DecodeChars = new Array(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1, -1, -1, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1, -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1);
-  var c1, c2, c3, c4;
-  var i, len, out;
-  len = str.length;
-  i = 0;
-  out = "";
-  while (i < len) {
-    do {
-      c1 = base64DecodeChars[str.charCodeAt(i++) & 0xff]
-    } while (i < len && c1 == -1);
-    if (c1 == -1)
-      break;
-    do {
-      c2 = base64DecodeChars[str.charCodeAt(i++) & 0xff]
-    } while (i < len && c2 == -1);
-    if (c2 == -1)
-      break;
-    out += String.fromCharCode((c1 << 2) | ((c2 & 0x30) >> 4));
-    do {
-      c3 = str.charCodeAt(i++) & 0xff;
-      if (c3 == 61)
-        return out;
-      c3 = base64DecodeChars[c3]
-    } while (i < len && c3 == -1);
-    if (c3 == -1)
-      break;
-    out += String.fromCharCode(((c2 & 0XF) << 4) | ((c3 & 0x3C) >> 2));
-    do {
-      c4 = str.charCodeAt(i++) & 0xff;
-      if (c4 == 61)
-        return out;
-      c4 = base64DecodeChars[c4]
-    } while (i < len && c4 == -1);
-    if (c4 == -1)
-      break;
-    out += String.fromCharCode(((c3 & 0x03) << 6) | c4)
+async function getPlayinfo(ext) {
+  ext = argsify(ext)
+  const id = videoId(ext)
+  const legacy = String(ext.url || '').match(/\/(?:play|Girigiri)\/\d+-(\d+)-(\d+)(?:\/|\.html|$)/i)
+  const sourceIndex = Number(ext.sourceIndex ?? (legacy ? Number(legacy[1]) - 1 : NaN))
+  const episodeIndex = Number(ext.episodeIndex ?? (legacy ? Number(legacy[2]) - 1 : NaN))
+  if (![sourceIndex, episodeIndex].every(index => Number.isInteger(index) && index >= 0)) {
+    throw new Error('Invalid GiriGiri episode')
   }
-  return out
+  let detail
+  try {
+    detail = await api('get_detail', { vod_id: id })
+  } catch (error) {
+    if (error.sourceFailure) return jsonify({ sourceFailure: error.sourceFailure })
+    throw error
+  }
+  const track = playGroups(detail, id)[sourceIndex]?.tracks[episodeIndex]
+  if (!track || !/^https?:\/\/[^\s/]+\/[^\s]*$/i.test(track.mediaUrl)) {
+    throw new Error('GiriGiri episode has no playable URL')
+  }
+  return jsonify({ urls: [track.mediaUrl], headers: { Referer: SITE + '/', Origin: SITE, 'User-Agent': headers['User-Agent'] } })
 }
