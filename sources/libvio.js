@@ -25,9 +25,23 @@ const headers = {
 };
 const CHALLENGE_ERROR = 'LIBVIO browser verification failed';
 
-function isChallengeResponse(response) {
-    const data = response && typeof response.data === 'string' ? response.data : '';
-    return data.includes('__cdn_pow') ||
+function isRetryableFailure(error) {
+    const failure = error.sourceFailure;
+    return !failure || failure.reason === 'network' ||
+        (failure.reason === 'http' && failure.statusCode >= 500 && failure.statusCode !== 522);
+}
+
+function sourceFailure(message, reason, statusCode) {
+    const error = new Error(message);
+    error.sourceFailure = { reason };
+    if (statusCode !== undefined) error.sourceFailure.statusCode = statusCode;
+    return error;
+}
+
+function isChallengeResponse({ data, statusCode, respHeaders }) {
+    if (statusCode === 429 || statusCode === 522) return false;
+    return respHeaders?.['cf-mitigated'] === 'challenge' ||
+        data.includes('__cdn_pow') ||
         data.includes('browser verification required') ||
         data.includes('正在验证您的浏览器');
 }
@@ -38,12 +52,18 @@ async function fetchWithChallenge(method, url, body, options) {
         : $fetch.get(url, options);
     let response = await send();
     if (isChallengeResponse(response)) {
-        await $utils.openSafari(`${appConfig.site}/`, UA, {
+        const verified = await $utils.openSafari(`${appConfig.site}/`, UA, {
             autoCloseSelector: 'a.stui-vodlist__thumb',
         });
+        if (!verified) throw sourceFailure(CHALLENGE_ERROR, 'verification');
         response = await send();
     }
-    if (isChallengeResponse(response)) throw new Error(CHALLENGE_ERROR);
+    if (isChallengeResponse(response)) {
+        throw sourceFailure(CHALLENGE_ERROR, 'verification');
+    }
+    if (response.statusCode >= 400 && response.statusCode <= 599) {
+        throw sourceFailure('LIBVIO HTTP request failed', 'http', response.statusCode);
+    }
     return response;
 }
 
@@ -107,43 +127,57 @@ async function getCards(ext) {
     })
 }
 
-// getTracks 改成这样（兼容新结构）：
 async function getTracks(ext) {
     const { url } = argsify(ext);
-    let groups = [];
+    const groups = [];
     const { data } = await fetchWithChallenge('GET', url, null, { headers });
     const $ = cheerio.load(data);
     const metadata = { genres: [], episodeCount: 0 };
-    $('.vod-info .vod-meta').first().find('.meta-item').each((_, item) => {
+    const $meta = $('.vod-head-meta, .vod-info .vod-meta').first();
+    $meta.find('.vod-tags .vod-tag').each((_, tag) => {
+        const genre = $(tag).text().trim();
+        if (genre) metadata.genres.push(genre);
+    });
+    $meta.find('.vod-eyebrow__item, .meta-item').each((_, item) => {
         const value = $(item).text().trim();
         const episodes = value.match(/^共\s*(\d+)\s*集$/);
         if (episodes) metadata.episodeCount = Number(episodes[1]);
         else if (/^\d{4}$/.test(value)) metadata.year = Number(value);
-        else if (metadata.genres.length === 0 && /[,，]/.test(value)) {
+        else if ($(item).hasClass('meta-item') && metadata.genres.length === 0 && /[,，]/.test(value)) {
             metadata.genres = value.split(/[,，]/).map((genre) => genre.trim()).filter(Boolean);
         }
     });
 
-    // 方式1: 从 playlist-panel 抓播放列表
-    $('div.playlist-panel').each((_, panel) => {
-        const $panel = $(panel);
-        const title = $panel.find('.panel-head h3').text().trim();
-        if (!title || title.includes('猜你喜欢')) return
-        if (title.includes('下载')) return
-
-        let group = { title, tracks: [] };
-        $panel.find('.stui-content__playlist li').each((_, item) => {
-            const a = $(item).find('a');
-            group.tracks.push({
+    function addGroup(title, $container) {
+        if (!title || title.includes('猜你喜欢') || title.includes('下载')) return;
+        const tracks = [];
+        $container.find('.stui-content__playlist li a[href^="/"]').each((_, item) => {
+            const a = $(item);
+            tracks.push({
                 name: a.text().trim(),
                 pan: '',
                 ext: { url: appConfig.site + a.attr('href') },
             });
         });
-        if (group.tracks.length > 0) groups.push(group);
+        if (tracks.length) groups.push({ title, tracks });
+    }
+
+    $('div.playlist-panel').each((_, panel) => {
+        const $panel = $(panel);
+        const $panes = $panel.find('.detail-source-pane[data-sid]');
+        if (!$panes.length) {
+            addGroup($panel.find('.panel-head h3').text().trim(), $panel);
+            return;
+        }
+        // 新版按标签顺序展示，选集用 data-sid 关联，不能按位置配对。
+        $panel.find('.detail-source-tab[data-sid]').each((_, tab) => {
+            const sid = $(tab).attr('data-sid');
+            const $pane = $panes.filter((_, pane) => $(pane).attr('data-sid') === sid);
+            addGroup($(tab).text().trim(), $pane);
+        });
     });
 
-    // 方式2: 如果没有 playlist-panel，从立即播放按钮抓
+    // 没有选集时才使用立即播放按钮。
     if (groups.length === 0) {
         const playBtn = $('a[href^="/w/"]').attr('href');
         if (playBtn) {
@@ -231,6 +265,9 @@ async function getPlayinfo(ext) {
                 if (parsed.url) {
                     return jsonify({ urls: [parsed.url], headers: [vidHeaders] })
                 }
+                if (parsed.fatal === true || parsed.code === 500) {
+                    throw sourceFailure('LIBVIO resource unavailable', 'unavailable');
+                }
                 return jsonify({ urls: [] })
             }
 
@@ -259,9 +296,11 @@ async function getPlayinfo(ext) {
                         if (parsed.url) {
                             return jsonify({ urls: [parsed.url], headers: [vidHeaders] })
                         }
-                        if (parsed.fatal === true || parsed.code === 500) break
+                        if (parsed.fatal === true || parsed.code === 500) {
+                            throw sourceFailure('LIBVIO resource unavailable', 'unavailable');
+                        }
                     } catch (e) {
-                        if (e.message === CHALLENGE_ERROR) throw e;
+                        if (!isRetryableFailure(e) || attempt === MAX_RETRY - 1) throw e;
                         console.log(`parse attempt ${attempt + 1} error: ${e.message}`);
                     }
                     // Wait 2s before retry
@@ -300,9 +339,11 @@ async function getPlayinfo(ext) {
                         if (parsed.url) {
                             return jsonify({ urls: [parsed.url], headers: [vidHeaders] })
                         }
-                        if (parsed.fatal === true || parsed.code === 500) break
+                        if (parsed.fatal === true || parsed.code === 500) {
+                            throw sourceFailure('LIBVIO resource unavailable', 'unavailable');
+                        }
                     } catch (e) {
-                        if (e.message === CHALLENGE_ERROR) throw e;
+                        if (!isRetryableFailure(e) || attempt === MAX_RETRY - 1) throw e;
                         console.log(`parse attempt ${attempt + 1} error: ${e.message}`);
                     }
                     // Wait 2s before retry
@@ -310,7 +351,8 @@ async function getPlayinfo(ext) {
                 }
             }
         } catch (e) {
-            console.log('getPlayinfo error: ' + e.message);
+            if (e.sourceFailure) return jsonify({ sourceFailure: e.sourceFailure });
+            throw e;
         }
     }
     return jsonify({ urls: [] })

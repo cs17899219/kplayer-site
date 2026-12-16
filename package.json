@@ -1,0 +1,14 @@
+{
+  "name": "xptv-source-regression",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test _tests/*_test.js",
+    "check": "node _tests/check.js",
+    "verify": "node _tests/verify.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "crypto-js": "^4.2.0"
+  }
+}

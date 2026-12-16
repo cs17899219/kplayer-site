@@ -6,8 +6,7 @@
 //    由插件显式声明（2026-08-21 起平台默认 Accept 改 */*，见 HEADERS）。
 // 3. 搜索正确参数是 x（站点表单 input name=x）：/s?q= 被 CF WAF 永封
 //    （Attention Required），/s?x= 正常。高频搜索触发全站限频 403（自定义页，
-//    IP 级，数十分钟级），命中 Cloudflare 挑战页时 $utils.openSafari 人工完成，
-//    关闭后重试一次；仍失败返回空列表。
+//    IP 级，数十分钟级）。仅明确挑战页请求浏览器，普通拒绝不重试。
 // 4. tabs URL 必须带尾斜杠：无斜杠时站点 301，dart:io 跟随重定向会把 UA
 //    重置为 Dart 默认 UA（其余自定义头保留），第二跳被按 UA 403（首页无重定向所以一直正常）。
 //    平台侧已将 worker dio 的 HttpClient.userAgent 置空根治此问题。
@@ -54,6 +53,38 @@ async function getConfig() {
     return jsonify(appConfig)
 }
 
+function isChallenge({ statusCode, respHeaders, data }) {
+    if (statusCode === 429 || statusCode === 522) return false
+    return respHeaders?.['cf-mitigated'] === 'challenge' ||
+        (/<title>Just a moment/i.test(data) && data.includes('/cdn-cgi/challenge-platform/'))
+}
+
+async function fetchPage(url) {
+    const send = () => $fetch.get(url, { headers: HEADERS })
+    let response = await send()
+    if (isChallenge(response)) {
+        const verified = await $utils.openSafari(`${appConfig.site}/`, UA, {
+            autoCloseSelector: '#MainContent_newestlist .virow .NTMitem',
+        })
+        if (verified) response = await send()
+        if (isChallenge(response)) {
+            const error = new Error('4k-av browser verification failed')
+            error.sourceFailure = { reason: 'verification' }
+            throw error
+        }
+    }
+    const { statusCode, data } = response
+    if (statusCode >= 400 && statusCode <= 599) {
+        const error = new Error(`4k-av HTTP ${statusCode}`)
+        error.sourceFailure = { reason: 'http', statusCode }
+        throw error
+    }
+    if (!data.trim() || /<title>\s*(?:Attention Required!|403 Forbidden)/i.test(data)) {
+        throw new Error('4k-av invalid page')
+    }
+    return data
+}
+
 async function getCards(ext) {
     ext = argsify(ext)
     // 頁數寫入cache
@@ -78,11 +109,7 @@ async function getCards(ext) {
         url += `page-${lastPage[id] - page + 1}.html`
     }
 
-    $print(`url: ${url}`)
-
-    const { data } = await $fetch.get(url, {
-        headers: HEADERS,
-    })
+    const data = await fetchPage(url)
 
     const elems = $html.elements(data, '#MainContent_newestlist .virow .NTMitem')
     elems.forEach((element) => {
@@ -102,12 +129,14 @@ async function getCards(ext) {
     })
 
     // get lastpage
-    if (page == 1) {
+    if (Number(page) === 1) {
+        if (!cards.length) throw new Error('4k-av missing list')
         const pageNumber = $html.text(data, '#MainContent_header_nav .page-number')
-        const num = pageNumber.split('/')[1]
-        lastPage[id] = num
-        const jsonData = JSON.stringify(lastPage, null, 2)
-        $cache.set('av', jsonData)
+        const num = Number(pageNumber.split('/')[1])
+        if (Number.isInteger(num) && num > 0) {
+            lastPage[id] = num
+            $cache.set('av', JSON.stringify(lastPage))
+        }
     }
 
     return jsonify({
@@ -120,9 +149,7 @@ async function getTracks(ext) {
     let tracks = []
     let url = ext.url
 
-    const { data } = await $fetch.get(url, {
-        headers: HEADERS,
-    })
+    const data = await fetchPage(url)
 
     // 檢查是不是多集
     let playlist = $html.elements(data, '#rtlist li')
@@ -130,6 +157,7 @@ async function getTracks(ext) {
         playlist.forEach((element) => {
             let name = $html.text(element, 'span')
             let url = $html.attr(element, 'img', 'src').replace('screenshot.jpg', '')
+            if (!name || !url) throw new Error('4k-av incomplete episode')
             tracks.push({
                 name: name,
                 pan: '',
@@ -139,6 +167,9 @@ async function getTracks(ext) {
             })
         })
     } else {
+        if (!$html.attr(data, '#MainContent_videowindow video source', 'src')) {
+            throw new Error('4k-av missing playlist or video')
+        }
         tracks.push({
             name: '播放',
             pan: '',
@@ -162,13 +193,14 @@ async function getPlayinfo(ext) {
     ext = argsify(ext)
     let url = ext.url.replace('www.', '')
 
-    const { data } = await $fetch.get(url, {
-        headers: HEADERS,
-    })
-
-    let playUrl = $html.attr(data, '#MainContent_videowindow video source', 'src')
-
-    return jsonify({ urls: [playUrl] })
+    try {
+        const data = await fetchPage(url)
+        const playUrl = $html.attr(data, '#MainContent_videowindow video source', 'src')
+        return jsonify({ urls: [playUrl] })
+    } catch (error) {
+        if (error.sourceFailure) return jsonify({ sourceFailure: error.sourceFailure })
+        throw error
+    }
 }
 
 async function search(ext) {
@@ -178,21 +210,7 @@ async function search(ext) {
     let text = encodeURIComponent(ext.text)
     let url = appConfig.site + `/s?x=${text}`
 
-    let { data } = await $fetch.get(url, {
-        headers: HEADERS,
-    })
-
-    // 非浏览器会话命中 Cloudflare 挑战页：人工完成后重试一次
-    if (data.includes('Attention Required!')) {
-        await $utils.openSafari(url, UA)
-        const retry = await $fetch.get(url, {
-            headers: HEADERS,
-        })
-        data = retry.data
-    }
-    if (data.includes('Attention Required!')) {
-        return jsonify({ list: cards })
-    }
+    const data = await fetchPage(url)
 
     const elems = $html.elements(data, '#MainContent_newestlist .virow .NTMitem')
     elems.forEach((element) => {

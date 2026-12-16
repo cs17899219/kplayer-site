@@ -56,8 +56,9 @@ const filter = [];
 
 const UA =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+const siteRoot = `${appConfig.site}/`;
 const headers = {
-    Referer: appConfig.site + '/',
+    Referer: siteRoot,
     Origin: appConfig.site,
     'User-Agent': UA,
     // 页面类 GET 发浏览器导航式 Accept（模拟 Safari）；JSON API 不走此头
@@ -65,31 +66,69 @@ const headers = {
 };
 
 async function getConfig() {
-    if (!headers['Cookie']) {
-        const { respHeaders } = await $fetch.get(appConfig.site + '/zzzzz', {
-            headers,
-        });
-
-        headers['Cookie'] = respHeaders['Set-Cookie']?.split(';')[0] || respHeaders['set-cookie'][0].split(';')[0];
-    }
-
     return jsonify(appConfig)
+}
+
+let sessionCookie = '';
+
+function isChallenge({ statusCode, respHeaders, data }) {
+    if (statusCode === 429 || statusCode === 522) return false;
+    return respHeaders?.['cf-mitigated'] === 'challenge' || data.includes('xl-code-wrap');
+}
+
+async function fetchData(url, requestHeaders = headers, body) {
+    const sameSite = url.startsWith(siteRoot);
+    const options = { headers: sameSite && sessionCookie
+        ? { ...requestHeaders, Cookie: sessionCookie }
+        : requestHeaders };
+    const send = () => body === undefined
+        ? $fetch.get(url, options)
+        : $fetch.post(url, body, options);
+    let response = await send();
+    if (isChallenge(response)) {
+        const verified = url.startsWith(`${appConfig.site}/search/`) && response.data.includes('xl-code-wrap')
+            ? await $utils.openSafari(url, UA)
+            : await $utils.openSafari(`${appConfig.site}/s/all/1`, UA, { autoCloseSelector: '.movie-card' });
+        if (verified) response = await send();
+        if (isChallenge(response)) {
+            const error = new Error('xlys browser verification failed');
+            error.sourceFailure = { reason: 'verification' };
+            throw error;
+        }
+    }
+    const { statusCode, data, respHeaders } = response;
+    if (statusCode >= 400 && statusCode <= 599) {
+        const error = new Error(`xlys HTTP ${statusCode}`);
+        error.sourceFailure = { reason: 'http', statusCode };
+        throw error;
+    }
+    if (!data.trim() || /<title>\s*(?:Attention Required!|403 Forbidden)/i.test(data)) {
+        throw new Error('xlys invalid response');
+    }
+    // 只在源内复用正常页面的会话，不把 Cookie 放进播放地址的 headers。
+    if (sameSite && !sessionCookie && requestHeaders === headers &&
+        (!response.finalUrl || response.finalUrl.startsWith(siteRoot))) {
+        sessionCookie = respHeaders?.['set-cookie']?.split(/[;,]/, 1)[0] || '';
+    }
+    return data;
 }
 
 async function getCards(ext) {
     ext = argsify(ext);
-    let cards = [];
-
-    let page = ext.page || 1;
+    const page = ext.page || 1;
+    const filtering = ext.type === 'filter';
     let url = `${appConfig.site}/s/all/${page}`;
+    if (filtering && ext.filters) {
+        url = `${appConfig.site}/s/${ext.filters.cat || 'all'}/${page}?type=${ext.filters.type || ''}&year=${ext.filters.year || ''}&order=${ext.filters.order || ''}`;
+        if (ext.filters.area) url += `&area=${ext.filters.area}`;
+    } else if (!filtering && ext.url) {
+        url = appConfig.site + ext.url.replace(/\/1(?=\?|$)/, `/${page}`);
+    }
 
-    if (ext.type && ext.type === 'filter' && !ext.filters) {
-        const { data } = await $fetch.get(url, {
-            headers,
-        });
-
-        const $ = cheerio.load(data);
-        cards = await extractCards(url);
+    const $ = cheerio.load(await fetchData(url));
+    const cards = extractCards($);
+    if (Number(page) === 1 && !ext.filters && !cards.length) throw new Error('xlys missing list');
+    if (filtering && !ext.filters) {
         $('.xl-compact-filter > dl').each((_, e) => {
             const name = $(e).find('dt').text().replace(/：/g, '').trim();
             if (filter.some((f) => f.name === name)) return
@@ -135,40 +174,12 @@ async function getCards(ext) {
                 value: values,
             });
         });
-        // console.log(JSON.stringify(filter))
-
-        return jsonify({
-            list: cards,
-            filter,
-        })
-    } else if (ext.type && ext.type === 'filter' && ext.filters) {
-        url = `${appConfig.site}/s/${ext.filters?.cat || 'all'}/${page}?type=${ext.filters?.type || ''}&year=${ext.filters?.year || ''}&order=${ext.filters?.order || ''}`;
-        if (ext.filters?.area) url += `&area=${ext.filters?.area}`;
-
-        cards = await extractCards(url);
-
-        return jsonify({
-            list: cards,
-            filter,
-        })
-    } else {
-        url = url.replace('/1', `/${page}`);
-
-        cards = await extractCards(url);
-
-        return jsonify({
-            list: cards,
-        })
     }
+    return jsonify(filtering ? { list: cards, filter } : { list: cards });
 }
 
-async function extractCards(url) {
-    let cards = [];
-    const { data } = await $fetch.get(url, {
-        headers,
-    });
-
-    const $ = cheerio.load(data);
+function extractCards($) {
+    const cards = [];
     $('.movie-card').each((_, each) => {
         const path = $(each).find('a').attr('href');
         cards.push({
@@ -189,10 +200,7 @@ async function getTracks(ext) {
     const { url } = argsify(ext);
     let groups = [];
 
-    const { data } = await $fetch.get(url, {
-        headers,
-    });
-    const $ = cheerio.load(data);
+    const $ = cheerio.load(await fetchData(url));
     const metadata = { genres: [], episodeCount: 0 };
     const year = $('h1').first().text().match(/\b(?:19|20)\d{2}\b/);
     if (year) metadata.year = Number(year[0]);
@@ -221,15 +229,22 @@ async function getTracks(ext) {
             });
         }
     });
+    if (!group.tracks.length) throw new Error('xlys missing playlist');
     groups.push(group);
     return jsonify({ list: groups, metadata })
 }
 
 async function getPlayinfo(ext) {
-    const { url } = argsify(ext);
-    const { data } = await $fetch.get(url, {
-        headers,
-    });
+    try {
+        return await resolvePlayinfo(argsify(ext));
+    } catch (error) {
+        if (error.sourceFailure) return jsonify({ sourceFailure: error.sourceFailure });
+        throw error;
+    }
+}
+
+async function resolvePlayinfo({ url }) {
+    const data = await fetchData(url);
     let pid = data.match(/var pid = (\d+);/)[1];
     let currentTimeMillis = Date.now();
     let str4 = pid + '-' + currentTimeMillis;
@@ -247,7 +262,7 @@ async function getPlayinfo(ext) {
     let encryptedString = encryptedHex.toUpperCase();
     let lines = appConfig.site + '/lines?t=' + currentTimeMillis + '&sg=' + encryptedString + '&pid=' + pid;
     // /lines 是 JSON API，回退 Accept 为 */*
-    const { data: data2 } = await $fetch.get(lines, { headers: { ...headers, Accept: '*/*' } });
+    const data2 = await fetchData(lines, { ...headers, Accept: '*/*' });
     let lineData;
     try {
         lineData = JSON.parse(data2).data || {};
@@ -262,62 +277,21 @@ async function getPlayinfo(ext) {
             urls: [play],
             headers: [headers],
         })
-    } else if (lineData.tos) {
-        let god = `${appConfig.site}/god/${pid}?type=1`;
-        let res = await $fetch.post(
-            god,
-            {
-                t: currentTimeMillis,
-                sg: encryptedString,
-                verifyCode: 888,
-            },
-            {
-                headers: {
-                    'User-Agent': UA,
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            },
-        );
-
-        let playUrl = argsify(res.data).url;
-        return jsonify({
-            urls: [playUrl],
-            headers: [{ 'User-Agent': UA }],
-        })
-    } else {
-        let god = `${appConfig.site}/god/${pid}`;
-        let res = await $fetch.post(
-            god,
-            {
-                t: currentTimeMillis,
-                sg: encryptedString,
-                verifyCode: 666,
-            },
-            {
-                headers: {
-                    'User-Agent': UA,
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            },
-        );
-
-        let playUrl = argsify(res.data).url;
-        return jsonify({
-            urls: [playUrl],
-            headers: [headers],
-        })
     }
-}
-
-async function searchFetch(url) {
-    try {
-        const { data } = await $fetch.get(url, { headers });
-        return data || '';
-    } catch (_) {
-        return '';
-    }
+    const god = `${appConfig.site}/god/${pid}${lineData.tos ? '?type=1' : ''}`;
+    const result = await fetchData(god, {
+        'User-Agent': UA,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+    }, {
+        t: currentTimeMillis,
+        sg: encryptedString,
+        verifyCode: lineData.tos ? 888 : 666,
+    });
+    return jsonify({
+        urls: [argsify(result).url],
+        headers: [lineData.tos ? { 'User-Agent': UA } : headers],
+    });
 }
 
 async function search(ext) {
@@ -328,14 +302,7 @@ async function search(ext) {
     if (page > 1) return jsonify({ list: cards });
 
     const url = appConfig.site + `/search/${text}?code=112`;
-    let data = await searchFetch(url);
-    if (data.includes('xl-code-wrap')) {
-        await $utils.openSafari(url, UA);
-        data = await searchFetch(url);
-    }
-    if (!data || data.includes('xl-code-wrap')) return jsonify({ list: cards });
-
-    const $ = cheerio.load(data);
+    const $ = cheerio.load(await fetchData(url));
     $('.xl-result-item').each((_, each) => {
         const a = $(each).find('a.xl-result-name');
         const path = a.attr('href');
