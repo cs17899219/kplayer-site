@@ -9,6 +9,7 @@ import { openWebKit } from './webkit.js';
 
 // 订阅决定检查哪些源；这里只定义各站的样本选择和允许访问的 HTTPS 主机。
 export const profiles = {
+  novipnoad: { tab: '欧美剧', query: '人生', hosts: ['www.novipnoad.net'] },
   xlys: { tab: '剧集', query: '狂飙', hosts: ['v.xl01.eu.cc'], metadata: true },
   libvio: { tab: '剧集', query: '狂飙', hosts: ['www.libvio.to'], metadata: true },
   ai: { tab: '日番', query: '学生', hosts: ['m3u8.girigirilove.com'], metadata: true },
