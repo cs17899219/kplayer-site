@@ -1,12 +1,6 @@
 {
   "sites": [
     {
-      "name": "雪落影视",
-      "type": 3,
-      "api": "csp_xlys",
-      "ext": "https://kplayer.uemind.com/sources/xlys.js"
-    },
-    {
       "name": "LIBVIO",
       "type": 3,
       "api": "csp_libvio",
@@ -31,10 +25,52 @@
       "ext": "https://kplayer.uemind.com/sources/agedm.js"
     },
     {
-      "name": "4k-av",
+      "name": "欧乐🪜",
       "type": 3,
-      "api": "csp_4kav",
-      "ext": "https://kplayer.uemind.com/sources/4kav.js"
+      "api": "csp_Olevod",
+      "ext": "https://kplayer.uemind.com/sources/ole.js"
+    },
+    {
+      "name": "金牌影院",
+      "type": 3,
+      "api": "csp_jpyy",
+      "ext": "https://kplayer.uemind.com/sources/jpyy.js"
+    },
+    {
+      "name": "燒火電影",
+      "type": 3,
+      "api": "csp_saohuo",
+      "ext": "https://kplayer.uemind.com/sources/saohuo.js"
+    },
+    {
+      "name": "愛壹帆",
+      "type": 3,
+      "api": "csp_iyftv",
+      "ext": "https://kplayer.uemind.com/sources/iyftv.js"
+    },
+    {
+      "name": "荐片",
+      "type": 3,
+      "api": "csp_jianpian",
+      "ext": "https://kplayer.uemind.com/sources/jianpian.js"
+    },
+    {
+      "name": "七色番動漫",
+      "type": 3,
+      "api": "csp_7sefun",
+      "ext": "https://kplayer.uemind.com/sources/7sefun.js"
+    },
+    {
+      "name": "ppnix",
+      "type": 3,
+      "api": "csp_ppnix",
+      "ext": "https://kplayer.uemind.com/sources/ppnix.js"
+    },
+    {
+      "name": "河馬短劇",
+      "type": 3,
+      "api": "csp_kuaikaw",
+      "ext": "https://kplayer.uemind.com/sources/kuaikaw.js"
     }
   ]
 }

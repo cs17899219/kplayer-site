@@ -15,6 +15,14 @@ export const profiles = {
   duboku: { tab: '连续剧', query: '狂飙', hosts: ['www.dbku.tv'] },
   agedm: { tab: '最近更新', query: '火影', hosts: ['api.agedm.io', 'm3u8.wuzhoupai.com:8443'] },
   '4kav': { tab: '電視劇', query: '狂飙', hosts: ['4k-av.com', 'www.4k-av.com'] },
+  ole: { tab: '电视剧', query: '爱情', hosts: ['api.olelive.com'] },
+  jpyy: { tab: '电视剧', query: '爱情', hosts: ['www.jpyy5.com'] },
+  saohuo: { tab: '電視劇', query: '狂飙', hosts: ['shdy3.com', 'hhjx.hhplayer.com'] },
+  iyftv: { tab: '电视', query: '爱情', hosts: ['www.iyf.tv', 'm10.iyf.tv', 'rankv21.iyf.tv'] },
+  jianpian: { tab: '電視劇', query: '狂飙', hosts: ['api.ztcgi.com'] },
+  '7sefun': { tab: 'TV番劇', query: '魔女', hosts: ['www.7sefun.top'] },
+  ppnix: { tab: '電視劇', query: '聊斋', hosts: ['www.ppnix.com'] },
+  kuaikaw: { tab: '全部', query: '乡', hosts: ['www.kuaikaw.cn'] },
 };
 
 function httpIssue(status) {

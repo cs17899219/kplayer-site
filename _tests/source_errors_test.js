@@ -21,6 +21,27 @@ function plugin(id, pages, verified = false) {
   return { call, requests, browsers };
 }
 
+test('new sources: playback forwards HTTP and host network failures, but not implementation errors', async () => {
+  const episodes = {
+    ole: { id: '12', index: 0, title: '1' },
+    jpyy: { url: 'https://www.jpyy5.com/vod/play/12/sid/42' },
+    saohuo: { url: 'https://shdy3.com/play/12-1-1.html' },
+    iyftv: { key: 'ep1' },
+    jianpian: { id: 12, sourceIndex: 0, episodeIndex: 0, url: 'https://api.ztcgi.com/api/video/detailv2?id=12&source=0&episode=0' },
+    '7sefun': { url: 'https://www.7sefun.top/vodplay/12-1-1.html' },
+    kuaikaw: { url: 'https://www.kuaikaw.cn/episode/12/42' },
+  };
+  for (const [id, ext] of Object.entries(episodes)) {
+    const limited = plugin(id, [{ statusCode: 429 }]);
+    assert.deepEqual(await limited.call('getPlayinfo', ext), { sourceFailure: { reason: 'http', statusCode: 429 } }, id);
+    assert.equal(limited.requests.length, 1);
+    const sourceFailure = { reason: 'network' };
+    const network = Object.assign(new Error('offline'), { sourceFailure });
+    assert.deepEqual(await plugin(id, [network]).call('getPlayinfo', ext), { sourceFailure }, id);
+    await assert.rejects(plugin(id, [new TypeError('bug')]).call('getPlayinfo', ext), /bug/);
+  }
+});
+
 const sites = { xlys: 'https://v.xl01.eu.cc', '4kav': 'https://4k-av.com' };
 for (const [id, site] of Object.entries(sites)) {
   const ext = { url: `${site}/tv/1`, id: 2, text: '剧' };
