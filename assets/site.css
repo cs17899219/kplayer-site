@@ -23,3 +23,16 @@ select { padding: 6px; border-radius: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 @media (prefers-color-scheme: dark) { body { color: #e5e7eb; background: #111827; } .card { background: #1f2937; border-color: #374151; } .lead, small, footer { color: #cbd5e1; } code, pre { background: #374151; } }
 @media (max-width: 620px) { .header-inner { align-items: flex-start; flex-direction: column; } }
+
+/* Keep the component links legible on small screens. */
+.source-link h2, [data-page="openSource"] .card h2 { margin-top: 0; }
+.source-link p, [data-page="openSource"] .card p { margin-bottom: 0; }
+.source-link a, [data-page="openSource"] main a { overflow-wrap: anywhere; }
+.source-link a, [data-page="openSource"] main a:not(.button) { color: #1d4ed8; }
+.source-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0; }
+.source-links .button { margin: 0; }
+.source-links a:not(.button) { padding: 8px 0; }
+.components { display: block; font-size: .92rem; margin: 12px 0; }
+@media (prefers-color-scheme: dark) {
+  .source-link a, [data-page="openSource"] main a:not(.button) { color: #93c5fd; }
+}

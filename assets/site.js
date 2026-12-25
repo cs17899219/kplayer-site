@@ -14,7 +14,82 @@ function demoLink(label, url) {
   return `<a class="button" href="${url}">${label}</a><button class="button copy-url" type="button" data-copy="${url}"></button><p><code>${url}</code></p>`;
 }
 
+function openSourcePage({ title, lead, media, match, project, dependencies, licenses, scripts, apple, ios, help, contact }) {
+  const upstream = 'https://github.com/media-kit/libmpv-darwin-build';
+  const sentry = 'sentry-cocoa-9.37.0';
+  return [title, lead, [
+    [media, `<strong>libmpv-darwin-build v0.7.3</strong> · iOS video-default<br>
+      ${match}
+      <span class="source-links"><a class="button" href="${upstream}/tree/v0.7.3">${project}</a>
+        <a href="${upstream}/blob/v0.7.3/packages.lock.nix">${dependencies}</a></span>
+      <span class="components">FFmpeg 6.0 (LGPLv3+) · mpv 0.36.0, FriBidi 1.0.13, uchardet 0.0.8 (LGPLv2.1+)</span>
+      <a href="media.txt">${licenses}</a> · <a href="shims.txt">${scripts}</a>`],
+    [apple, `<a href="https://github.com/getsentry/sentry-cocoa/tree/9.37.0/Sources/SentryCrash/Recording/Tools">Sentry Cocoa 9.37.0</a> · <a href="apple.txt">${ios}</a>
+      <span class="source-links"><a download href="${sentry}/SentryCrashObjCApple.h">SentryCrashObjCApple.h</a>
+        <a download href="${sentry}/SentryCrashMach-O.c">SentryCrashMach-O.c</a></span>`],
+    [help, `${contact}<br><a href="mailto:${email}">${email}</a>`],
+  ]];
+}
+
 const pages = {
+  openSource: {
+    en: openSourcePage({
+      title: 'Open-source components',
+      lead: 'Explore the third-party components in Kplayer for iOS, their licenses and links to their source code.',
+      media: 'Playback libraries',
+      match: 'Check the build in Kplayer under About → Open Source Licenses → FFmpeg 6.0.',
+      project: 'View build project on GitHub',
+      dependencies: 'Library versions and source links',
+      licenses: 'Playback library licenses',
+      scripts: 'JavaScript licenses',
+      apple: 'Apple source code in SentryCrash',
+      ios: 'APSL 2.0 and other iOS notices',
+      help: 'Need help with a component?',
+      contact: 'For help finding source code or using a modified library, email us with your Kplayer version, the library name and your question. Leave out playback links, cookies and credentials.',
+    }),
+    'zh-Hans': openSourcePage({
+      title: '开源组件与许可',
+      lead: '查看 iOS 版 Kplayer 使用的第三方组件、许可和源码链接。',
+      media: '播放组件',
+      match: '打开 Kplayer 的「关于 → 开源许可证 → FFmpeg 6.0」即可核对版本号。',
+      project: '在 GitHub 查看构建项目',
+      dependencies: '组件版本与源码地址',
+      licenses: '播放组件许可',
+      scripts: 'JavaScript 组件许可',
+      apple: 'SentryCrash 中的 Apple 源码',
+      ios: 'APSL 2.0 与其他 iOS 许可声明',
+      help: '需要协助？',
+      contact: '查找源码或使用修改后的组件时如需帮助，请来信说明 Kplayer 版本、组件名称和遇到的问题。请勿发送播放链接、Cookie 或登录凭据。',
+    }),
+    'zh-Hant': openSourcePage({
+      title: '開源元件與授權條款',
+      lead: '查看 iOS 版 Kplayer 使用的第三方元件、授權條款和原始碼連結。',
+      media: '播放元件',
+      match: '開啟 Kplayer 的「關於 → 開源授權條款 → FFmpeg 6.0」即可核對版本號碼。',
+      project: '在 GitHub 查看建置專案',
+      dependencies: '元件版本與原始碼連結',
+      licenses: '播放元件授權條款',
+      scripts: 'JavaScript 元件授權條款',
+      apple: 'SentryCrash 中的 Apple 原始碼',
+      ios: 'APSL 2.0 與其他 iOS 授權聲明',
+      help: '需要協助？',
+      contact: '查找原始碼或使用修改後的元件時如需協助，請來信說明 Kplayer 版本、元件名稱和遇到的問題。請勿傳送播放連結、Cookie 或登入憑證。',
+    }),
+    'es-MX': openSourcePage({
+      title: 'Componentes de código abierto',
+      lead: 'Consulta los componentes de terceros de Kplayer para iOS, sus licencias y los enlaces al código fuente.',
+      media: 'Bibliotecas de reproducción',
+      match: 'Para verificar la versión en Kplayer, abre Acerca de → Licencias de código abierto → FFmpeg 6.0.',
+      project: 'Ver el proyecto de compilación en GitHub',
+      dependencies: 'Versiones y enlaces al código fuente',
+      licenses: 'Licencias de las bibliotecas',
+      scripts: 'Licencias de JavaScript',
+      apple: 'Código fuente de Apple en SentryCrash',
+      ios: 'APSL 2.0 y otros avisos de iOS',
+      help: '¿Necesitas ayuda?',
+      contact: 'Si necesitas ayuda para encontrar el código fuente o usar una versión modificada, envíanos tu pregunta, tu versión de Kplayer y el nombre de la biblioteca. No envíes enlaces de reproducción, cookies ni credenciales.',
+    }),
+  },
   privacy: {
     en: ['Privacy Policy', 'Kplayer is a player tool. It does not provide, index, or sell video content.', [['Information stored on your device', 'Sources you add, domain-scoped cookies, playback history, preferences, and offline downloads are stored locally so the app can work. You can remove them in the app.'], ['Crash diagnostics', 'Kplayer uses Sentry to receive crash diagnostics such as error and stack-trace information, app and device context. Before reporting, Kplayer removes URL parameters and headers from events and breadcrumbs. Kplayer does not send account identities, source credentials, or copied diagnostics to Sentry. Sentry processes reports under its own privacy policy.'], ['Your choices and contact', 'You may remove sources, downloads, and local app data at any time. For privacy questions, contact <a href="mailto:kplayer.support@uemind.com">kplayer.support@uemind.com</a>.']]],
     'zh-Hans': ['隐私政策', 'Kplayer 是播放器工具，不提供、不索引、也不销售视频内容。', [['设备本地存储的信息', '您添加的源、按域名隔离的 cookie、播放记录、偏好设置和离线下载仅存储在设备上，用于让 App 正常工作。您可在 App 内删除这些数据。'], ['崩溃诊断', 'Kplayer 使用 Sentry 接收崩溃诊断，例如错误、堆栈信息、App 与设备上下文。上报前，Kplayer 会从事件和面包屑中移除 URL 参数及请求头。Kplayer 不向 Sentry 发送账号身份、源凭据或复制的诊断信息。Sentry 按其隐私政策处理报告。'], ['您的选择与联系', '您可随时删除源、下载内容和本地 App 数据。如有隐私问题，请联系 <a href="mailto:kplayer.support@uemind.com">kplayer.support@uemind.com</a>。']]],
@@ -48,10 +123,12 @@ const pages = {
 };
 
 function locale() {
-  const stored = localStorage.getItem('kplayer-language');
-  if (stored && common[stored]) return stored;
+  try {
+    const stored = localStorage.getItem('kplayer-language');
+    if (stored && Object.hasOwn(common, stored)) return stored;
+  } catch (_) {} // The browser may block storage.
   const preferred = navigator.languages || [navigator.language];
-  if (preferred.some((value) => /^zh-(tw|hk|mo)/i.test(value))) return 'zh-Hant';
+  if (preferred.some((value) => /^zh-(tw|hk|mo|hant)/i.test(value))) return 'zh-Hant';
   if (preferred.some((value) => /^zh/i.test(value))) return 'zh-Hans';
   if (preferred.some((value) => /^es/i.test(value))) return 'es-MX';
   return 'en';
@@ -64,7 +141,12 @@ function render(selected) {
   document.documentElement.lang = selected;
   document.title = `${title} · Kplayer`;
   document.querySelector('header').innerHTML = `<div class="header-inner"><a class="brand" href="/support/">Kplayer</a><nav><a href="/privacy/">${labels.privacy}</a><a href="/terms/">${labels.terms}</a><a href="/support/">${labels.support}</a><a href="/docs/sources/">${labels.sources}</a><a href="/demo/">${labels.demo}</a></nav><label><span class="sr-only">${labels.language}</span><select id="language"><option value="en">English</option><option value="zh-Hans">简体中文</option><option value="zh-Hant">繁體中文</option><option value="es-MX">Español (México)</option></select></label></div>`;
-  document.querySelector('#content').innerHTML = `<h1>${title}</h1><p class="lead">${lead}</p>${sections.map(([heading, body]) => `<section class="card"><h2>${heading}</h2><p>${body}</p></section>`).join('')}<small>${labels.updated}</small>`;
+  const [sourceTitle, sourceLead] = pages.openSource[selected];
+  const sourceLink = page === 'support' || page === 'terms'
+    ? `<aside class="card source-link"><h2><a href="/open-source/">${sourceTitle}</a></h2><p>${sourceLead}</p></aside>`
+    : '';
+  const date = page === 'openSource' ? '' : `<small>${labels.updated}</small>`;
+  document.querySelector('#content').innerHTML = `<h1>${title}</h1><p class="lead">${lead}</p>${sections.map(([heading, body]) => `<section class="card"><h2>${heading}</h2><p>${body}</p></section>`).join('')}${date}${sourceLink}`;
   document.querySelector('footer').innerHTML = `© Kplayer · <a href="mailto:${email}">${email}</a>`;
   document.querySelectorAll('.copy-url').forEach((button) => {
     button.textContent = labels.copyUrl;
@@ -78,7 +160,10 @@ function render(selected) {
   });
   const select = document.querySelector('#language');
   select.value = selected;
-  select.addEventListener('change', () => { localStorage.setItem('kplayer-language', select.value); render(select.value); });
+  select.addEventListener('change', () => {
+    try { localStorage.setItem('kplayer-language', select.value); } catch (_) {}
+    render(select.value);
+  });
 }
 
 render(locale());

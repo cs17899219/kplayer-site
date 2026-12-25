@@ -1,2 +1,4 @@
 /.idea/
 /node_modules/
+/open-source/*.zip
+/open-source/*.zip.sha256
