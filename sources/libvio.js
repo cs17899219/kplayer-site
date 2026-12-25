@@ -216,11 +216,17 @@ async function getPlayinfo(ext) {
     if (url) {
         try {
             const { data } = await fetchWithChallenge('GET', url, null, { headers });
-            // 精确匹配 player_aaaa（避免误匹配页面里的 player_data 等其他 player_* 变量）
-            const match = data.match(/<script[^>]*>var player_aaaa=(\{.*?\})<\/script>/);
-            if (!match) return jsonify({ urls: [] })
-            const obj = JSON.parse(match[1]);
-            let playerUrl = obj.url;
+            // 只读独立的内联 JSON 赋值，忽略 HTML 注释和其他脚本。
+            const $ = cheerio.load(data);
+            let obj;
+            $('script:not([src])').each((_, script) => {
+                const match = $(script).text().match(/^\s*var\s+player_aaaa\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
+                if (!match) return;
+                obj = JSON.parse(match[1]);
+                return false;
+            });
+            if (typeof obj?.url !== 'string' || !obj.url.trim()) return jsonify({ urls: [] })
+            let playerUrl = obj.url.trim();
 
             // 与站点 player.js Init 一致：encrypt 1/2 解密；encrypt 3 原样传给解析器
             if (obj.encrypt === '1') {
@@ -236,8 +242,10 @@ async function getPlayinfo(ext) {
             }
 
             // 非直链：按 from 路由到对应 /vid/* 解析器页
+            if (typeof obj.from !== 'string' || !Object.prototype.hasOwnProperty.call(PLAYER_URL_MAP, obj.from)) {
+                return jsonify({ urls: [] })
+            }
             const vidTpl = PLAYER_URL_MAP[obj.from];
-            if (!vidTpl) return jsonify({ urls: [] })
             const vidUrl = appConfig.site + vidTpl
                 .replace('{url}', playerUrl)
                 .replace('{next}', obj.link_next)

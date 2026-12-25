@@ -147,6 +147,35 @@ await assert.rejects(malformed.context.getPlayinfo(playExt), /JSON/);
 const unknown = loadPlugin([{ data: '<html>unknown</html>', statusCode: 200 }]);
 assert.deepEqual(JSON.parse(await unknown.context.getPlayinfo(playExt)), { urls: [] });
 
+// Only a complete, inline player_aaaa JSON assignment supplies playback data.
+const media = 'https://media.example/video.m3u8?part=1&quality=hd';
+const formatted = loadPlugin([{
+  statusCode: 200,
+  data: `<!-- <script>var player_aaaa={"url":"https://decoy.example/1.mp4"}</script> -->
+    <script>var player_data={"url":"https://decoy.example/2.mp4"}</script>
+    <script type="text/javascript">
+      var  player_aaaa = {
+        "url": "${media}",
+        "meta": { "label": "}" }
+      } ;
+    </script>`,
+}]);
+const play = JSON.parse(await formatted.context.getPlayinfo(playExt));
+assert.deepEqual(play.urls, [media]);
+assert.equal(play.headers[0].Referer, JSON.parse(playExt).url);
+assert.equal(formatted.requests.length, 1);
+for (const data of [
+  '<script>var player_aaaa_extra={"url":"https://decoy.example/extra.mp4"}</script>',
+  '<script>var player_aaaa={"url":"https://decoy.example/extra.mp4"}; run()</script>',
+  '<script>var player_aaaa={"url":["https://decoy.example/array.mp4"]}</script>',
+  '<script>var player_aaaa={"from":"ty_new1","url":" "}</script>',
+  '<script>var player_aaaa={"from":"constructor","url":"unknown"}</script>',
+]) {
+  const invalid = loadPlugin([{ data, statusCode: 200 }]);
+  assert.deepEqual(JSON.parse(await invalid.context.getPlayinfo(playExt)), { urls: [] });
+  assert.equal(invalid.requests.length, 1);
+}
+
 for (const parserPage of [
   '"parseUrl":"/parse" "rawUrl":"resource"',
   "var PARSE_URL='/parse'; var PARSE_BODY=JSON.stringify({url:'resource'});",
